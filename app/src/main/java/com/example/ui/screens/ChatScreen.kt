@@ -106,6 +106,7 @@ fun ChatScreen(
     isGroqConfigured: Boolean,
     isClaudeConfigured: Boolean,
     isOpenAiConfigured: Boolean,
+    isGeminiConfigured: Boolean = false,
     onSelectSession: (Long) -> Unit,
     onCreateSession: (Long, String) -> Unit,
     onClearSession: () -> Unit,
@@ -580,6 +581,7 @@ fun ChatScreen(
             isGroqConfigured = isGroqConfigured,
             isClaudeConfigured = isClaudeConfigured,
             isOpenAiConfigured = isOpenAiConfigured,
+            isGeminiConfigured = isGeminiConfigured,
             onRefreshGroqModels = onRefreshGroqModels,
             onSelectModel = onSelectModel,
             onDismiss = { showModelSheet = false }

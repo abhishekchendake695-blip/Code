@@ -178,6 +178,7 @@ fun CodePocketRoot(
     val isSearchingWorkspace by viewModel.isSearchingWorkspace.collectAsStateWithLifecycle()
     val apiTestResponse by viewModel.apiTestResponse.collectAsStateWithLifecycle()
     val isRunningApiTest by viewModel.isRunningApiTest.collectAsStateWithLifecycle()
+    val configuredProviders by viewModel.configuredProviders.collectAsStateWithLifecycle()
     val statusBanner by viewModel.statusBanner.collectAsStateWithLifecycle()
 
     LaunchedEffect(statusBanner) {
@@ -289,9 +290,10 @@ fun CodePocketRoot(
                                 isGenerating = isGenerating,
                                 liveGroqModels = liveGroqModels,
                                 isRefreshingGroq = isRefreshingModels,
-                                isGroqConfigured = viewModel.isGroqConfigured,
-                                isClaudeConfigured = viewModel.isClaudeConfigured,
-                                isOpenAiConfigured = viewModel.isOpenAiConfigured,
+                                isGroqConfigured = configuredProviders.groq,
+                                isClaudeConfigured = configuredProviders.claude,
+                                isOpenAiConfigured = configuredProviders.openAi,
+                                isGeminiConfigured = configuredProviders.gemini,
                                 onSelectSession = viewModel::selectSession,
                                 onCreateSession = viewModel::createNewSession,
                                 onClearSession = viewModel::clearActiveSession,
@@ -420,10 +422,7 @@ fun CodePocketRoot(
                                 settings = settings,
                                 projects = projects,
                                 liveGroqModels = liveGroqModels,
-                                isGroqConfigured = viewModel.isGroqConfigured,
-                                isClaudeConfigured = viewModel.isClaudeConfigured,
-                                isOpenAiConfigured = viewModel.isOpenAiConfigured,
-                                isCustomApiConfigured = viewModel.isCustomApiConfigured,
+                                configuredProviders = configuredProviders,
                                 pipelineRuns = pipelineRuns,
                                 apkSizeFormatted = viewModel.installedApkSizeFormatted,
                                 lastExportedApkLocation = lastExportedApkLocation,
@@ -436,6 +435,8 @@ fun CodePocketRoot(
                                 onLockVault = viewModel::lockVault,
                                 onToggleBiometricEnabled = viewModel::setBiometricLockEnabled,
                                 onToggleLockAppOnLaunch = viewModel::setLockAppOnLaunch,
+                                onSaveApiKey = viewModel::saveApiKey,
+                                onClearApiKey = viewModel::clearApiKey,
                                 onSaveGitHubPat = viewModel::saveGitHubPatToVault,
                                 onClearVault = viewModel::clearVaultSecrets,
                                 onRunApiTest = viewModel::runApiTest,

@@ -316,8 +316,11 @@ class WorkspaceRepository(
         return projectId
     }
 
-    suspend fun syncProjectWithGitHub(project: CodingProjectEntity): Result<CodingProjectEntity> {
-        val snapResult = gitHubClient.fetchRepoSnapshot(project.repoFullName)
+    suspend fun syncProjectWithGitHub(
+        project: CodingProjectEntity,
+        runtimeToken: String = ""
+    ): Result<CodingProjectEntity> {
+        val snapResult = gitHubClient.fetchRepoSnapshot(project.repoFullName, runtimeToken)
         return snapResult.map { snap ->
             val updated = project.copy(
                 branch = snap.defaultBranch,
@@ -405,6 +408,9 @@ class WorkspaceRepository(
     suspend fun deleteSnippet(id: Long) {
         db.promptSnippetDao().deleteById(id)
     }
+
+    fun isGitHubTokenConfigured(runtimeToken: String = ""): Boolean =
+        gitHubClient.isTokenConfigured(runtimeToken)
 
     suspend fun fetchGitHubDetails(
         repoFullName: String,

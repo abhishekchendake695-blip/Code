@@ -17,6 +17,20 @@ import javax.crypto.KeyGenerator
 import javax.crypto.SecretKey
 import javax.crypto.spec.GCMParameterSpec
 
+enum class VaultApiKeyType(
+    val id: String,
+    val label: String,
+    val hint: String,
+    val prefKey: String
+) {
+    GROQ("groq", "Groq API Key", "gsk_...", "enc_api_groq"),
+    CLAUDE("claude", "Anthropic Claude Key", "sk-ant-...", "enc_api_claude"),
+    OPENAI("openai", "OpenAI Codex Key", "sk-...", "enc_api_openai"),
+    GEMINI("gemini", "Google Gemini API Key", "AIza...", "enc_api_gemini"),
+    CUSTOM("custom", "Custom / Remote API Key", "Bearer token (optional)", "enc_api_custom"),
+    GITHUB("github", "GitHub Personal Access Token", "ghp_... or github_pat_...", "enc_github_pat")
+}
+
 data class VaultSshEntry(
     val envId: Long,
     val password: String,
@@ -28,7 +42,8 @@ data class VaultMetadata(
     val biometricLockEnabled: Boolean = false,
     val lockAppOnLaunch: Boolean = false,
     val savedSshEnvIds: Set<Long> = emptySet(),
-    val hasGitHubPat: Boolean = false
+    val hasGitHubPat: Boolean = false,
+    val configuredApiKeys: Set<VaultApiKeyType> = emptySet()
 )
 
 class EncryptedVaultManager(context: Context) {
@@ -39,11 +54,13 @@ class EncryptedVaultManager(context: Context) {
         val rawIds = prefs.getStringSet(KEY_SSH_INDEX, emptySet()).orEmpty()
             .mapNotNull { it.toLongOrNull() }
             .toSet()
+        val storedKeys = VaultApiKeyType.entries.filter { prefs.contains(it.prefKey) }.toSet()
         return VaultMetadata(
             biometricLockEnabled = prefs.getBoolean(KEY_BIOMETRIC_ENABLED, false),
             lockAppOnLaunch = prefs.getBoolean(KEY_LOCK_APP_LAUNCH, false),
             savedSshEnvIds = rawIds,
-            hasGitHubPat = prefs.contains(KEY_ENC_GITHUB_PAT)
+            hasGitHubPat = VaultApiKeyType.GITHUB in storedKeys,
+            configuredApiKeys = storedKeys
         )
     }
 
@@ -91,27 +108,31 @@ class EncryptedVaultManager(context: Context) {
             .apply()
     }
 
-    fun saveGitHubPat(token: String): Result<Unit> = runCatching {
-        val clean = token.trim()
+    fun saveApiKey(type: VaultApiKeyType, value: String): Result<Unit> = runCatching {
+        val clean = value.trim()
         if (clean.isEmpty()) {
-            prefs.edit().remove(KEY_ENC_GITHUB_PAT).apply()
+            prefs.edit().remove(type.prefKey).apply()
         } else {
             val encrypted = encryptString(clean)
-            prefs.edit().putString(KEY_ENC_GITHUB_PAT, encrypted).apply()
+            prefs.edit().putString(type.prefKey, encrypted).apply()
         }
     }
 
-    fun readGitHubPat(): Result<String> = runCatching {
-        val blob = prefs.getString(KEY_ENC_GITHUB_PAT, null) ?: return@runCatching ""
+    fun readApiKey(type: VaultApiKeyType): Result<String> = runCatching {
+        val blob = prefs.getString(type.prefKey, null) ?: return@runCatching ""
         decryptString(blob)
     }
+
+    fun saveGitHubPat(token: String): Result<Unit> = saveApiKey(VaultApiKeyType.GITHUB, token)
+
+    fun readGitHubPat(): Result<String> = readApiKey(VaultApiKeyType.GITHUB)
 
     fun clearAllVaultSecrets() {
         val ids = prefs.getStringSet(KEY_SSH_INDEX, emptySet()).orEmpty()
         val editor = prefs.edit()
         ids.forEach { editor.remove("${KEY_SSH_PREFIX}$it") }
         editor.remove(KEY_SSH_INDEX)
-        editor.remove(KEY_ENC_GITHUB_PAT)
+        VaultApiKeyType.entries.forEach { editor.remove(it.prefKey) }
         editor.apply()
     }
 
@@ -167,7 +188,6 @@ class EncryptedVaultManager(context: Context) {
         private const val KEY_LOCK_APP_LAUNCH = "lock_app_launch"
         private const val KEY_SSH_INDEX = "ssh_env_ids"
         private const val KEY_SSH_PREFIX = "enc_ssh_"
-        private const val KEY_ENC_GITHUB_PAT = "enc_github_pat"
     }
 }
 

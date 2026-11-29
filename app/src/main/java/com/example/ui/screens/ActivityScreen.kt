@@ -62,6 +62,7 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
+import androidx.fragment.app.FragmentActivity
 import com.example.R
 import com.example.data.local.AppSettings
 import com.example.data.local.CodingProjectEntity
@@ -69,13 +70,17 @@ import com.example.data.local.PipelineRunEntity
 import com.example.data.remote.AiModelInfo
 import com.example.data.remote.ApiTestResponse
 import com.example.data.remote.ModelCatalog
+import com.example.security.BiometricHelper
+import com.example.security.VaultApiKeyType
 import com.example.security.VaultMetadata
+import com.example.ui.components.ApiKeysSettingsCard
 import com.example.ui.components.ApiTesterView
 import com.example.ui.components.BiometricVaultCard
 import com.example.ui.components.FirebaseNoticeBanner
 import com.example.ui.theme.JetBrainsMonoFontFamily
 import com.example.ui.theme.LocalCodePocketColors
 import com.example.util.ApkExporter
+import com.example.viewmodel.ConfiguredProvidersState
 import com.example.worker.BackgroundTaskWorker
 import kotlinx.coroutines.launch
 
@@ -84,10 +89,7 @@ fun ActivityScreen(
     settings: AppSettings,
     projects: List<CodingProjectEntity>,
     liveGroqModels: List<AiModelInfo>,
-    isGroqConfigured: Boolean,
-    isClaudeConfigured: Boolean,
-    isOpenAiConfigured: Boolean,
-    isCustomApiConfigured: Boolean,
+    configuredProviders: ConfiguredProvidersState,
     pipelineRuns: List<PipelineRunEntity>,
     apkSizeFormatted: String,
     lastExportedApkLocation: String?,
@@ -100,6 +102,8 @@ fun ActivityScreen(
     onLockVault: () -> Unit,
     onToggleBiometricEnabled: (Boolean) -> Unit,
     onToggleLockAppOnLaunch: (Boolean) -> Unit,
+    onSaveApiKey: (VaultApiKeyType, String) -> Unit,
+    onClearApiKey: (VaultApiKeyType) -> Unit,
     onSaveGitHubPat: (String) -> Unit,
     onClearVault: () -> Unit,
     onRunApiTest: (method: String, url: String, headers: String, body: String) -> Unit,
@@ -121,7 +125,13 @@ fun ActivityScreen(
     val context = LocalContext.current
     val extras = LocalCodePocketColors.current
     val scope = rememberCoroutineScope()
-    var subTab by rememberSaveable { mutableIntStateOf(0) } // 0 = Vault & Ops, 1 = API Tester, 2 = Providers & Logs
+    val activity = context as? FragmentActivity
+    val isGroqConfigured = configuredProviders.groq
+    val isClaudeConfigured = configuredProviders.claude
+    val isOpenAiConfigured = configuredProviders.openAi
+    val isGeminiConfigured = configuredProviders.gemini
+    val isCustomApiConfigured = configuredProviders.customApi
+    var subTab by rememberSaveable { mutableIntStateOf(0) } // 0 = Settings & APIs, 1 = Vault & Ops, 2 = API Tester
     var baseUrlInput by remember(settings.customApiBaseUrl) { mutableStateOf(settings.customApiBaseUrl) }
     var customModelInput by remember(settings.customModelId) { mutableStateOf(settings.customModelId) }
 
@@ -153,7 +163,7 @@ fun ActivityScreen(
         item {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text(
-                    text = "Security, API Tester & Ops",
+                    text = "Settings, APIs & Vault",
                     style = MaterialTheme.typography.headlineSmall
                 )
                 Row(
@@ -165,29 +175,29 @@ fun ActivityScreen(
                     FilterChip(
                         selected = subTab == 0,
                         onClick = { subTab = 0 },
+                        leadingIcon = { Icon(Icons.Filled.Tune, contentDescription = null, modifier = Modifier.size(16.dp)) },
+                        label = { Text("API Keys & Settings") },
+                        modifier = Modifier.testTag("activity_tab_providers")
+                    )
+                    FilterChip(
+                        selected = subTab == 1,
+                        onClick = { subTab = 1 },
                         leadingIcon = { Icon(Icons.Filled.Fingerprint, contentDescription = null, modifier = Modifier.size(16.dp)) },
                         label = { Text("Vault & Ops") },
                         modifier = Modifier.testTag("activity_tab_vault")
                     )
                     FilterChip(
-                        selected = subTab == 1,
-                        onClick = { subTab = 1 },
+                        selected = subTab == 2,
+                        onClick = { subTab = 2 },
                         leadingIcon = { Icon(Icons.Filled.Http, contentDescription = null, modifier = Modifier.size(16.dp)) },
                         label = { Text("API Tester") },
                         modifier = Modifier.testTag("activity_tab_api")
-                    )
-                    FilterChip(
-                        selected = subTab == 2,
-                        onClick = { subTab = 2 },
-                        leadingIcon = { Icon(Icons.Filled.Tune, contentDescription = null, modifier = Modifier.size(16.dp)) },
-                        label = { Text("Providers & Logs") },
-                        modifier = Modifier.testTag("activity_tab_providers")
                     )
                 }
             }
         }
 
-        if (subTab == 0) {
+        if (subTab == 1) {
             item {
                 BiometricVaultCard(
                     metadata = vaultMetadata,
@@ -345,7 +355,7 @@ fun ActivityScreen(
                 }
             }
         }
-        } else if (subTab == 1) {
+        } else if (subTab == 2) {
             item {
                 ApiTesterView(
                     response = apiTestResponse,
@@ -355,6 +365,30 @@ fun ActivityScreen(
                 )
             }
         } else {
+
+        // All API Keys & Tokens Card (Settings)
+        item {
+            ApiKeysSettingsCard(
+                vaultMetadata = vaultMetadata,
+                configuredProviders = configuredProviders,
+                isVaultUnlocked = isVaultUnlocked,
+                onSaveApiKey = onSaveApiKey,
+                onClearApiKey = onClearApiKey,
+                onUnlockVaultClick = {
+                    if (activity != null && isBiometricAvailable) {
+                        BiometricHelper.authenticate(
+                            activity = activity,
+                            title = "Unlock CodePocket Vault",
+                            subtitle = "Authenticate to unlock saved API keys",
+                            onSuccess = onUnlockVaultSuccess,
+                            onError = onShowMessage
+                        )
+                    } else {
+                        onUnlockVaultSuccess()
+                    }
+                }
+            )
+        }
 
         // Groq Provider Card
         item {
@@ -394,7 +428,7 @@ fun ActivityScreen(
                     val groqCount = if (liveGroqModels.isNotEmpty()) liveGroqModels.size else ModelCatalog.defaultGroqModels.size
                     Text(
                         text = if (isGroqConfigured) {
-                            "GROQ_API_KEY detected via Secrets. $groqCount models ready for SSE streaming."
+                            "Groq API key active. $groqCount models ready for SSE streaming."
                         } else {
                             stringResource(R.string.groq_key_missing_notice)
                         },
@@ -485,16 +519,42 @@ fun ActivityScreen(
                     verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                     Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Icon(Icons.Filled.AutoAwesome, contentDescription = null, tint = extras.warning)
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            modifier = Modifier.weight(1f)
+                        ) {
+                            Icon(Icons.Filled.AutoAwesome, contentDescription = null, tint = extras.warning)
+                            Text(
+                                text = "Gemini (${ModelCatalog.geminiModels.size} models cataloged)",
+                                style = MaterialTheme.typography.titleMedium
+                            )
+                        }
+                        Surface(
+                            shape = RoundedCornerShape(8.dp),
+                            color = if (isGeminiConfigured) extras.successContainer else extras.warningContainer
+                        ) {
+                            Text(
+                                text = if (isGeminiConfigured) "ACTIVE" else "KEY OPTIONAL",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = if (isGeminiConfigured) extras.success else extras.warning,
+                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                            )
+                        }
+                    }
+                    if (!isGeminiConfigured) {
+                        FirebaseNoticeBanner()
+                    } else {
                         Text(
-                            text = "Gemini (${ModelCatalog.geminiModels.size} models cataloged)",
-                            style = MaterialTheme.typography.titleMedium
+                            text = "Google Gemini API key active via Settings for live SSE streaming.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
                     }
-                    FirebaseNoticeBanner()
                 }
             }
         }

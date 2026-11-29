@@ -35,9 +35,11 @@ import androidx.glance.appwidget.updateAll
 import com.example.data.local.SearchMatchItem
 import com.example.data.remote.ApiTestResponse
 import com.example.data.remote.ApiTesterClient
+import com.example.data.remote.RuntimeApiKeys
 import com.example.data.remote.SftpFileItem
 import com.example.security.BiometricHelper
 import com.example.security.EncryptedVaultManager
+import com.example.security.VaultApiKeyType
 import com.example.security.VaultMetadata
 import com.example.security.VaultSshEntry
 import com.example.util.ApkExporter
@@ -62,6 +64,15 @@ enum class TerminalTransport(val label: String) {
     WEBSOCKET_LIVE("WebSocket Stream"),
     CONTAINER_HTTP("Container HTTP /exec")
 }
+
+data class ConfiguredProvidersState(
+    val groq: Boolean = false,
+    val claude: Boolean = false,
+    val openAi: Boolean = false,
+    val gemini: Boolean = false,
+    val customApi: Boolean = false,
+    val gitHub: Boolean = false
+)
 
 @OptIn(ExperimentalCoroutinesApi::class)
 class CodePocketViewModel(application: Application) : AndroidViewModel(application) {
@@ -237,23 +248,57 @@ class CodePocketViewModel(application: Application) : AndroidViewModel(applicati
 
     private var activeGenerationJob: Job? = null
 
+    private val _configuredProviders = MutableStateFlow(ConfiguredProvidersState())
+    val configuredProviders: StateFlow<ConfiguredProvidersState> = _configuredProviders.asStateFlow()
+
     val isGroqConfigured: Boolean
-        get() = aiRepo.isGroqConfigured()
+        get() = _configuredProviders.value.groq
 
     val isClaudeConfigured: Boolean
-        get() = aiRepo.isClaudeConfigured()
+        get() = _configuredProviders.value.claude
 
     val isOpenAiConfigured: Boolean
-        get() = aiRepo.isOpenAiConfigured()
+        get() = _configuredProviders.value.openAi
+
+    val isGeminiConfigured: Boolean
+        get() = _configuredProviders.value.gemini
 
     val isCustomApiConfigured: Boolean
-        get() = aiRepo.isCustomApiConfigured()
+        get() = _configuredProviders.value.customApi
+
+    private fun currentRuntimeApiKeys(): RuntimeApiKeys {
+        val meta = _vaultMetadata.value
+        if (meta.biometricLockEnabled && !_isVaultUnlocked.value) {
+            return RuntimeApiKeys()
+        }
+        return RuntimeApiKeys(
+            groqApiKey = vaultManager.readApiKey(VaultApiKeyType.GROQ).getOrDefault(""),
+            claudeApiKey = vaultManager.readApiKey(VaultApiKeyType.CLAUDE).getOrDefault(""),
+            openAiApiKey = vaultManager.readApiKey(VaultApiKeyType.OPENAI).getOrDefault(""),
+            geminiApiKey = vaultManager.readApiKey(VaultApiKeyType.GEMINI).getOrDefault(""),
+            customApiKey = vaultManager.readApiKey(VaultApiKeyType.CUSTOM).getOrDefault("")
+        )
+    }
+
+    private fun refreshConfiguredProvidersState() {
+        val runtime = currentRuntimeApiKeys()
+        val ghToken = getUnlockedGitHubPat()
+        _configuredProviders.value = ConfiguredProvidersState(
+            groq = aiRepo.isGroqConfigured(runtime),
+            claude = aiRepo.isClaudeConfigured(runtime),
+            openAi = aiRepo.isOpenAiConfigured(runtime),
+            gemini = aiRepo.isGeminiConfigured(runtime),
+            customApi = aiRepo.isCustomApiConfigured(runtime),
+            gitHub = workspaceRepo.isGitHubTokenConfigured(ghToken)
+        )
+    }
 
     fun showBanner(message: String) {
         _statusBanner.value = message
     }
 
     init {
+        refreshConfiguredProvidersState()
         viewModelScope.launch {
             workspaceRepo.ensureSeededWorkspace()
             refreshWorkspaceFiles("")
@@ -306,7 +351,7 @@ class CodePocketViewModel(application: Application) : AndroidViewModel(applicati
     fun refreshGroqModels() {
         viewModelScope.launch {
             _isRefreshingModels.value = true
-            aiRepo.fetchGroqModels()
+            aiRepo.fetchGroqModels(currentRuntimeApiKeys())
                 .onSuccess { list ->
                     _liveGroqModels.value = list
                     _statusBanner.value = "Loaded ${list.size} live models from Groq."
@@ -380,7 +425,8 @@ class CodePocketViewModel(application: Application) : AndroidViewModel(applicati
                 customBaseUrl = currentSettings.customApiBaseUrl,
                 customModelId = currentSettings.customModelId,
                 autoFailoverEnabled = currentSettings.autoFailoverEnabled,
-                routeAgentsViaGroq = currentSettings.routeAgentsViaGroq
+                routeAgentsViaGroq = currentSettings.routeAgentsViaGroq,
+                runtimeKeys = currentRuntimeApiKeys()
             ).collect { event ->
                 when (event) {
                     is AiStreamEvent.RouteStatus -> {
@@ -456,7 +502,7 @@ class CodePocketViewModel(application: Application) : AndroidViewModel(applicati
 
     fun testCustomEndpoint(baseUrl: String) {
         viewModelScope.launch {
-            aiRepo.checkCustomEndpointHealth(baseUrl)
+            aiRepo.checkCustomEndpointHealth(baseUrl, currentRuntimeApiKeys())
                 .onSuccess { msg -> _statusBanner.value = msg }
                 .onFailure { err -> _statusBanner.value = "Probe failed: ${err.message}" }
         }
@@ -568,7 +614,7 @@ class CodePocketViewModel(application: Application) : AndroidViewModel(applicati
     fun syncProjectWithGitHub(project: CodingProjectEntity) {
         viewModelScope.launch {
             _syncingProjectId.value = project.id
-            workspaceRepo.syncProjectWithGitHub(project)
+            workspaceRepo.syncProjectWithGitHub(project, getUnlockedGitHubPat())
                 .onSuccess { updated ->
                     _statusBanner.value = "Synced ${updated.repoFullName} @ ${updated.lastCommitSha}"
                     refreshHomeWidget()
@@ -1122,7 +1168,8 @@ class CodePocketViewModel(application: Application) : AndroidViewModel(applicati
                     customBaseUrl = s.customApiBaseUrl,
                     customModelId = s.customModelId,
                     autoFailoverEnabled = s.autoFailoverEnabled,
-                    routeAgentsViaGroq = s.routeAgentsViaGroq
+                    routeAgentsViaGroq = s.routeAgentsViaGroq,
+                    runtimeKeys = currentRuntimeApiKeys()
                 ).collect { ev ->
                     if (ev is AiStreamEvent.Completed && !ev.isPlaceholderNotice) {
                         generated = ev.fullText.lines().firstOrNull()?.trim()?.take(72).orEmpty()
@@ -1178,13 +1225,18 @@ class CodePocketViewModel(application: Application) : AndroidViewModel(applicati
     fun onBiometricUnlockSuccess() {
         _isVaultUnlocked.value = true
         _isAppLocked.value = false
+        refreshConfiguredProvidersState()
         _statusBanner.value = "Encrypted vault unlocked."
+        if (isGroqConfigured && _liveGroqModels.value.isEmpty()) {
+            refreshGroqModels()
+        }
     }
 
     fun lockVault() {
         _isVaultUnlocked.value = false
         sshWsManager.disconnectAll()
         _isLiveTransportConnected.value = false
+        refreshConfiguredProvidersState()
         _statusBanner.value = "Vault locked."
     }
 
@@ -1196,6 +1248,7 @@ class CodePocketViewModel(application: Application) : AndroidViewModel(applicati
             _isAppLocked.value = false
         }
         _vaultMetadata.value = vaultManager.getMetadata()
+        refreshConfiguredProvidersState()
     }
 
     fun setLockAppOnLaunch(enabled: Boolean) {
@@ -1203,20 +1256,38 @@ class CodePocketViewModel(application: Application) : AndroidViewModel(applicati
         _vaultMetadata.value = vaultManager.getMetadata()
     }
 
-    fun saveGitHubPatToVault(token: String) {
-        vaultManager.saveGitHubPat(token)
+    fun saveApiKey(type: VaultApiKeyType, value: String) {
+        val clean = value.trim()
+        vaultManager.saveApiKey(type, clean)
             .onSuccess {
                 _vaultMetadata.value = vaultManager.getMetadata()
-                _statusBanner.value = "GitHub PAT encrypted & saved in vault."
+                refreshConfiguredProvidersState()
+                _statusBanner.value = if (clean.isEmpty()) {
+                    "${type.label} removed."
+                } else {
+                    "${type.label} encrypted & saved in Settings."
+                }
+                if (type == VaultApiKeyType.GROQ && clean.isNotEmpty()) {
+                    refreshGroqModels()
+                }
             }
             .onFailure { err ->
-                _statusBanner.value = err.message ?: "Failed to encrypt GitHub PAT."
+                _statusBanner.value = err.message ?: "Failed to encrypt ${type.label}."
             }
+    }
+
+    fun clearApiKey(type: VaultApiKeyType) {
+        saveApiKey(type, "")
+    }
+
+    fun saveGitHubPatToVault(token: String) {
+        saveApiKey(VaultApiKeyType.GITHUB, token)
     }
 
     fun clearVaultSecrets() {
         vaultManager.clearAllVaultSecrets()
         _vaultMetadata.value = vaultManager.getMetadata()
+        refreshConfiguredProvidersState()
         _statusBanner.value = "All vault secrets wiped."
     }
 

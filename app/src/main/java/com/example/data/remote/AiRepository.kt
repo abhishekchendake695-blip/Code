@@ -46,11 +46,20 @@ sealed interface AiStreamEvent {
     data class Error(val message: String) : AiStreamEvent
 }
 
+data class RuntimeApiKeys(
+    val groqApiKey: String = "",
+    val claudeApiKey: String = "",
+    val openAiApiKey: String = "",
+    val geminiApiKey: String = "",
+    val customApiKey: String = ""
+)
+
 interface AiRepository {
-    fun isGroqConfigured(): Boolean
-    fun isClaudeConfigured(): Boolean
-    fun isOpenAiConfigured(): Boolean
-    fun isCustomApiConfigured(): Boolean
+    fun isGroqConfigured(runtimeKeys: RuntimeApiKeys = RuntimeApiKeys()): Boolean
+    fun isClaudeConfigured(runtimeKeys: RuntimeApiKeys = RuntimeApiKeys()): Boolean
+    fun isOpenAiConfigured(runtimeKeys: RuntimeApiKeys = RuntimeApiKeys()): Boolean
+    fun isGeminiConfigured(runtimeKeys: RuntimeApiKeys = RuntimeApiKeys()): Boolean
+    fun isCustomApiConfigured(runtimeKeys: RuntimeApiKeys = RuntimeApiKeys()): Boolean
     fun streamChatWithFailover(
         requestedProvider: AiProvider,
         requestedModelId: String,
@@ -59,11 +68,15 @@ interface AiRepository {
         customBaseUrl: String,
         customModelId: String,
         autoFailoverEnabled: Boolean,
-        routeAgentsViaGroq: Boolean
+        routeAgentsViaGroq: Boolean,
+        runtimeKeys: RuntimeApiKeys = RuntimeApiKeys()
     ): Flow<AiStreamEvent>
 
-    suspend fun fetchGroqModels(): Result<List<AiModelInfo>>
-    suspend fun checkCustomEndpointHealth(baseUrl: String): Result<String>
+    suspend fun fetchGroqModels(runtimeKeys: RuntimeApiKeys = RuntimeApiKeys()): Result<List<AiModelInfo>>
+    suspend fun checkCustomEndpointHealth(
+        baseUrl: String,
+        runtimeKeys: RuntimeApiKeys = RuntimeApiKeys()
+    ): Result<String>
 }
 
 class UnifiedAiRepository : AiRepository {
@@ -74,25 +87,41 @@ class UnifiedAiRepository : AiRepository {
         .writeTimeout(30, TimeUnit.SECONDS)
         .build()
 
-    override fun isGroqConfigured(): Boolean {
-        val key = BuildConfig.GROQ_API_KEY
-        return key.isNotBlank() && key != "MY_GROQ_API_KEY"
+    private fun resolveGroqKey(runtimeKeys: RuntimeApiKeys): String {
+        val rt = runtimeKeys.groqApiKey.trim()
+        if (rt.isNotEmpty()) return rt
+        return BuildConfig.GROQ_API_KEY.takeIf { it.isNotBlank() && it != "MY_GROQ_API_KEY" }.orEmpty()
     }
 
-    override fun isClaudeConfigured(): Boolean {
-        val key = BuildConfig.ANTHROPIC_API_KEY
-        return key.isNotBlank() && key != "MY_ANTHROPIC_API_KEY"
+    private fun resolveClaudeKey(runtimeKeys: RuntimeApiKeys): String {
+        val rt = runtimeKeys.claudeApiKey.trim()
+        if (rt.isNotEmpty()) return rt
+        return BuildConfig.ANTHROPIC_API_KEY.takeIf { it.isNotBlank() && it != "MY_ANTHROPIC_API_KEY" }.orEmpty()
     }
 
-    override fun isOpenAiConfigured(): Boolean {
-        val key = BuildConfig.OPENAI_API_KEY
-        return key.isNotBlank() && key != "MY_OPENAI_API_KEY"
+    private fun resolveOpenAiKey(runtimeKeys: RuntimeApiKeys): String {
+        val rt = runtimeKeys.openAiApiKey.trim()
+        if (rt.isNotEmpty()) return rt
+        return BuildConfig.OPENAI_API_KEY.takeIf { it.isNotBlank() && it != "MY_OPENAI_API_KEY" }.orEmpty()
     }
 
-    override fun isCustomApiConfigured(): Boolean {
-        val key = BuildConfig.CUSTOM_API_KEY
-        return key.isNotBlank() && key != "MY_CUSTOM_API_KEY"
+    private fun resolveGeminiKey(runtimeKeys: RuntimeApiKeys): String = runtimeKeys.geminiApiKey.trim()
+
+    private fun resolveCustomKey(runtimeKeys: RuntimeApiKeys): String {
+        val rt = runtimeKeys.customApiKey.trim()
+        if (rt.isNotEmpty()) return rt
+        return BuildConfig.CUSTOM_API_KEY.takeIf { it.isNotBlank() && it != "MY_CUSTOM_API_KEY" }.orEmpty()
     }
+
+    override fun isGroqConfigured(runtimeKeys: RuntimeApiKeys): Boolean = resolveGroqKey(runtimeKeys).isNotBlank()
+
+    override fun isClaudeConfigured(runtimeKeys: RuntimeApiKeys): Boolean = resolveClaudeKey(runtimeKeys).isNotBlank()
+
+    override fun isOpenAiConfigured(runtimeKeys: RuntimeApiKeys): Boolean = resolveOpenAiKey(runtimeKeys).isNotBlank()
+
+    override fun isGeminiConfigured(runtimeKeys: RuntimeApiKeys): Boolean = resolveGeminiKey(runtimeKeys).isNotBlank()
+
+    override fun isCustomApiConfigured(runtimeKeys: RuntimeApiKeys): Boolean = resolveCustomKey(runtimeKeys).isNotBlank()
 
     override fun streamChatWithFailover(
         requestedProvider: AiProvider,
@@ -102,7 +131,8 @@ class UnifiedAiRepository : AiRepository {
         customBaseUrl: String,
         customModelId: String,
         autoFailoverEnabled: Boolean,
-        routeAgentsViaGroq: Boolean
+        routeAgentsViaGroq: Boolean,
+        runtimeKeys: RuntimeApiKeys
     ): Flow<AiStreamEvent> = flow {
         val personaPrefix = when (requestedProvider) {
             AiProvider.CLAUDE -> "Act with the precision of Claude Code CLI ($requestedModelId): provide exact multi-file diffs, npm/python3/docker commands, and verification steps."
@@ -116,7 +146,8 @@ class UnifiedAiRepository : AiRepository {
             customBaseUrl = customBaseUrl,
             customModelId = customModelId,
             autoFailoverEnabled = autoFailoverEnabled,
-            routeAgentsViaGroq = routeAgentsViaGroq
+            routeAgentsViaGroq = routeAgentsViaGroq,
+            runtimeKeys = runtimeKeys
         )
 
         val failureReasons = mutableListOf<String>()
@@ -138,7 +169,8 @@ class UnifiedAiRepository : AiRepository {
                 personaPrefix = personaPrefix,
                 history = history,
                 projectContext = projectContext,
-                customBaseUrl = customBaseUrl
+                customBaseUrl = customBaseUrl,
+                runtimeKeys = runtimeKeys
             )
 
             singleStream.collect { event ->
@@ -187,7 +219,8 @@ class UnifiedAiRepository : AiRepository {
         customBaseUrl: String,
         customModelId: String,
         autoFailoverEnabled: Boolean,
-        routeAgentsViaGroq: Boolean
+        routeAgentsViaGroq: Boolean,
+        runtimeKeys: RuntimeApiKeys
     ): List<RouteTarget> {
         val list = mutableListOf<RouteTarget>()
         val hasCustomUrl = customBaseUrl.trim().startsWith("http://") || customBaseUrl.trim().startsWith("https://")
@@ -198,21 +231,20 @@ class UnifiedAiRepository : AiRepository {
             }
         }
 
-        // 1. Primary requested target (only if configured, or if agent-via-Groq is disabled)
         when (requestedProvider) {
             AiProvider.CLAUDE -> {
-                if (isClaudeConfigured()) {
+                if (isClaudeConfigured(runtimeKeys)) {
                     addUnique(AiProvider.CLAUDE, requestedModelId, "Claude Native")
-                } else if (routeAgentsViaGroq && isGroqConfigured()) {
+                } else if (routeAgentsViaGroq && isGroqConfigured(runtimeKeys)) {
                     addUnique(AiProvider.GROQ, "llama-3.3-70b-versatile", "Claude via Groq")
                 } else if (!autoFailoverEnabled) {
                     addUnique(AiProvider.CLAUDE, requestedModelId, "Claude Native")
                 }
             }
             AiProvider.OPENAI_CODEX -> {
-                if (isOpenAiConfigured()) {
+                if (isOpenAiConfigured(runtimeKeys)) {
                     addUnique(AiProvider.OPENAI_CODEX, requestedModelId, "Codex Native")
-                } else if (routeAgentsViaGroq && isGroqConfigured()) {
+                } else if (routeAgentsViaGroq && isGroqConfigured(runtimeKeys)) {
                     addUnique(AiProvider.GROQ, "qwen/qwen3-32b", "Codex via Groq")
                 } else if (!autoFailoverEnabled) {
                     addUnique(AiProvider.OPENAI_CODEX, requestedModelId, "Codex Native")
@@ -225,26 +257,29 @@ class UnifiedAiRepository : AiRepository {
 
         if (!autoFailoverEnabled) return list
 
-        // 2. Live Groq failover pool (multiple diverse fast coding models)
-        if (isGroqConfigured()) {
+        if (isGroqConfigured(runtimeKeys)) {
             addUnique(AiProvider.GROQ, "llama-3.3-70b-versatile", "Groq Llama 3.3 70B")
             addUnique(AiProvider.GROQ, "qwen/qwen3-32b", "Groq Qwen 3 32B")
             addUnique(AiProvider.GROQ, "llama-3.1-8b-instant", "Groq Llama 3.1 8B")
         }
 
-        // 3. Other configured native live APIs
-        if (isClaudeConfigured()) {
+        if (isClaudeConfigured(runtimeKeys)) {
             addUnique(AiProvider.CLAUDE, "claude-sonnet-4-20250514", "Claude Failover")
         }
-        if (isOpenAiConfigured()) {
+        if (isOpenAiConfigured(runtimeKeys)) {
             addUnique(AiProvider.OPENAI_CODEX, "codex-mini-latest", "Codex Failover")
         }
-        if (hasCustomUrl && (isCustomApiConfigured() || requestedProvider == AiProvider.CUSTOM_API)) {
+        if (isGeminiConfigured(runtimeKeys)) {
+            addUnique(AiProvider.GEMINI, "gemini-2.5-flash", "Gemini Failover")
+        }
+        if (hasCustomUrl && (isCustomApiConfigured(runtimeKeys) || requestedProvider == AiProvider.CUSTOM_API)) {
             addUnique(AiProvider.CUSTOM_API, customModelId.ifBlank { "gpt-4o-mini" }, "Custom API Failover")
         }
 
-        // 4. Final Gemini placeholder fallback if all live APIs fail or are unconfigured
-        addUnique(AiProvider.GEMINI, "gemini-3.8-flash", "Gemini Sample Fallback")
+        // Final placeholder fallback if all live APIs fail or are unconfigured
+        if (list.none { it.provider == AiProvider.GEMINI } || !isGeminiConfigured(runtimeKeys)) {
+            addUnique(AiProvider.GEMINI, "gemini-3.8-flash", "Gemini Sample Fallback")
+        }
 
         return list
     }
@@ -254,14 +289,28 @@ class UnifiedAiRepository : AiRepository {
         personaPrefix: String,
         history: List<ChatTurn>,
         projectContext: String,
-        customBaseUrl: String
+        customBaseUrl: String,
+        runtimeKeys: RuntimeApiKeys
     ): Flow<AiStreamEvent> = when (target.provider) {
-        AiProvider.GEMINI -> streamGeminiPlaceholder(target.modelId, history, projectContext)
+        AiProvider.GEMINI -> {
+            val geminiKey = resolveGeminiKey(runtimeKeys)
+            if (geminiKey.isNotBlank()) {
+                streamGeminiRest(
+                    apiKey = geminiKey,
+                    requestedModelId = target.modelId,
+                    systemPrompt = personaPrefix,
+                    history = history,
+                    projectContext = projectContext
+                )
+            } else {
+                streamGeminiPlaceholder(target.modelId, history, projectContext)
+            }
+        }
         AiProvider.GROQ -> streamOpenAiCompatible(
             provider = AiProvider.GROQ,
             endpointUrl = "https://api.groq.com/openai/v1/chat/completions",
-            apiKey = BuildConfig.GROQ_API_KEY,
-            missingKeyMessage = "GROQ_API_KEY is not configured in AI Studio Secrets.",
+            apiKey = resolveGroqKey(runtimeKeys),
+            missingKeyMessage = "Groq API key is not set. Add it in Settings -> All API Keys.",
             requireApiKey = true,
             modelId = target.modelId,
             systemPrompt = personaPrefix,
@@ -269,7 +318,7 @@ class UnifiedAiRepository : AiRepository {
             projectContext = projectContext
         )
         AiProvider.CLAUDE -> streamAnthropicMessages(
-            apiKey = BuildConfig.ANTHROPIC_API_KEY,
+            apiKey = resolveClaudeKey(runtimeKeys),
             modelId = target.modelId,
             systemPrompt = personaPrefix,
             history = history,
@@ -278,8 +327,8 @@ class UnifiedAiRepository : AiRepository {
         AiProvider.OPENAI_CODEX -> streamOpenAiCompatible(
             provider = AiProvider.OPENAI_CODEX,
             endpointUrl = "https://api.openai.com/v1/chat/completions",
-            apiKey = BuildConfig.OPENAI_API_KEY,
-            missingKeyMessage = "OPENAI_API_KEY is not configured in AI Studio Secrets.",
+            apiKey = resolveOpenAiKey(runtimeKeys),
+            missingKeyMessage = "OpenAI API key is not set. Add it in Settings -> All API Keys.",
             requireApiKey = true,
             modelId = target.modelId,
             systemPrompt = personaPrefix,
@@ -294,7 +343,7 @@ class UnifiedAiRepository : AiRepository {
                 streamOpenAiCompatible(
                     provider = AiProvider.CUSTOM_API,
                     endpointUrl = normalized,
-                    apiKey = BuildConfig.CUSTOM_API_KEY.takeIf { isCustomApiConfigured() }.orEmpty(),
+                    apiKey = resolveCustomKey(runtimeKeys),
                     missingKeyMessage = "",
                     requireApiKey = false,
                     modelId = target.modelId,
@@ -314,7 +363,7 @@ class UnifiedAiRepository : AiRepository {
         projectContext: String
     ): Flow<AiStreamEvent> = flow {
         if (apiKey.isBlank() || apiKey == "MY_ANTHROPIC_API_KEY") {
-            emit(AiStreamEvent.Error("ANTHROPIC_API_KEY is not configured in AI Studio Secrets."))
+            emit(AiStreamEvent.Error("Anthropic Claude API key is not set. Add it in Settings -> All API Keys."))
             return@flow
         }
 
@@ -404,6 +453,125 @@ class UnifiedAiRepository : AiRepository {
         } catch (e: Exception) {
             Log.e(TAG, "Anthropic inference failed", e)
             emit(AiStreamEvent.Error(e.localizedMessage ?: "Network error during Claude request."))
+        }
+    }.flowOn(Dispatchers.IO)
+
+    private fun mapGeminiApiModelId(catalogId: String): String = when (catalogId) {
+        "gemini-4-argon" -> "gemini-2.5-pro"
+        "gemini-3.5-flash-lite" -> "gemini-2.5-flash-lite"
+        "gemini-3.8-flash",
+        "gemini-nano-banana-2.1",
+        "gemini-3-pro-image",
+        "gemini-3.1-flash-lite-image",
+        "gemini-3.1-flash-tts-preview" -> "gemini-2.5-flash"
+        else -> catalogId
+    }
+
+    private fun streamGeminiRest(
+        apiKey: String,
+        requestedModelId: String,
+        systemPrompt: String,
+        history: List<ChatTurn>,
+        projectContext: String
+    ): Flow<AiStreamEvent> = flow {
+        val start = System.currentTimeMillis()
+        val apiModel = mapGeminiApiModelId(requestedModelId)
+        val contentsArray = JSONArray().apply {
+            history.takeLast(14).forEach { turn ->
+                put(
+                    JSONObject().apply {
+                        put("role", if (turn.role == "assistant") "model" else "user")
+                        put(
+                            "parts",
+                            JSONArray().put(JSONObject().put("text", turn.content))
+                        )
+                    }
+                )
+            }
+        }
+
+        val payload = JSONObject().apply {
+            put(
+                "systemInstruction",
+                JSONObject().put(
+                    "parts",
+                    JSONArray().put(JSONObject().put("text", "$systemPrompt Active context: $projectContext"))
+                )
+            )
+            put("contents", contentsArray)
+        }
+
+        val request = Request.Builder()
+            .url("https://generativelanguage.googleapis.com/v1beta/models/$apiModel:streamGenerateContent?alt=sse")
+            .header("x-goog-api-key", apiKey)
+            .header("Accept", "text/event-stream")
+            .post(payload.toString().toRequestBody("application/json".toMediaType()))
+            .build()
+
+        try {
+            client.newCall(request).execute().use { response ->
+                if (!response.isSuccessful) {
+                    val errBody = response.body?.string().orEmpty()
+                    val parsedMsg = runCatching {
+                        JSONObject(errBody).optJSONObject("error")?.optString("message")
+                    }.getOrNull().takeUnless { it.isNullOrBlank() }
+                        ?: "Gemini HTTP ${response.code}: ${response.message}"
+                    emit(AiStreamEvent.Error(parsedMsg))
+                    return@flow
+                }
+
+                val body = response.body ?: run {
+                    emit(AiStreamEvent.Error("Empty response body from Gemini."))
+                    return@flow
+                }
+
+                val accumulated = StringBuilder()
+                BufferedReader(InputStreamReader(body.byteStream())).use { reader ->
+                    var line: String?
+                    while (reader.readLine().also { line = it } != null) {
+                        val trimmed = line?.trim().orEmpty()
+                        if (!trimmed.startsWith("data:")) continue
+                        val data = trimmed.removePrefix("data:").trim()
+                        if (data.isBlank() || data == "[DONE]") continue
+                        runCatching {
+                            val json = JSONObject(data)
+                            val parts = json.optJSONArray("candidates")
+                                ?.optJSONObject(0)
+                                ?.optJSONObject("content")
+                                ?.optJSONArray("parts")
+                            if (parts != null) {
+                                for (i in 0 until parts.length()) {
+                                    val chunkText = parts.optJSONObject(i)?.optString("text").orEmpty()
+                                    if (chunkText.isNotEmpty()) {
+                                        accumulated.append(chunkText)
+                                        emit(AiStreamEvent.Chunk(accumulated.toString()))
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+
+                val finalText = accumulated.toString()
+                if (finalText.isBlank()) {
+                    emit(AiStreamEvent.Error("Gemini stream ended without text output."))
+                } else {
+                    emit(
+                        AiStreamEvent.Completed(
+                            fullText = finalText,
+                            resolvedProvider = AiProvider.GEMINI,
+                            resolvedModelId = apiModel,
+                            isPlaceholderNotice = false,
+                            latencyMs = System.currentTimeMillis() - start
+                        )
+                    )
+                }
+            }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Log.e(TAG, "Gemini REST inference failed", e)
+            emit(AiStreamEvent.Error(e.localizedMessage ?: "Network error during Gemini request."))
         }
     }.flowOn(Dispatchers.IO)
 
@@ -591,14 +759,15 @@ class UnifiedAiRepository : AiRepository {
         }
     }.flowOn(Dispatchers.IO)
 
-    override suspend fun fetchGroqModels(): Result<List<AiModelInfo>> = withContext(Dispatchers.IO) {
-        if (!isGroqConfigured()) {
-            return@withContext Result.failure(IllegalStateException("GROQ_API_KEY not configured in Secrets"))
+    override suspend fun fetchGroqModels(runtimeKeys: RuntimeApiKeys): Result<List<AiModelInfo>> = withContext(Dispatchers.IO) {
+        val groqKey = resolveGroqKey(runtimeKeys)
+        if (groqKey.isBlank()) {
+            return@withContext Result.failure(IllegalStateException("Groq API key not set. Add it in Settings."))
         }
         try {
             val request = Request.Builder()
                 .url("https://api.groq.com/openai/v1/models")
-                .header("Authorization", "Bearer ${BuildConfig.GROQ_API_KEY}")
+                .header("Authorization", "Bearer $groqKey")
                 .get()
                 .build()
             client.newCall(request).execute().use { response ->
@@ -639,13 +808,17 @@ class UnifiedAiRepository : AiRepository {
         }
     }
 
-    override suspend fun checkCustomEndpointHealth(baseUrl: String): Result<String> = withContext(Dispatchers.IO) {
+    override suspend fun checkCustomEndpointHealth(
+        baseUrl: String,
+        runtimeKeys: RuntimeApiKeys
+    ): Result<String> = withContext(Dispatchers.IO) {
         val modelsUrl = normalizeModelsUrl(baseUrl)
             ?: return@withContext Result.failure(IllegalArgumentException("Enter a valid http:// or https:// base URL"))
         try {
             val reqBuilder = Request.Builder().url(modelsUrl).get()
-            if (isCustomApiConfigured()) {
-                reqBuilder.header("Authorization", "Bearer ${BuildConfig.CUSTOM_API_KEY}")
+            val customKey = resolveCustomKey(runtimeKeys)
+            if (customKey.isNotBlank()) {
+                reqBuilder.header("Authorization", "Bearer $customKey")
             }
             client.newCall(reqBuilder.build()).execute().use { response ->
                 if (response.isSuccessful) {

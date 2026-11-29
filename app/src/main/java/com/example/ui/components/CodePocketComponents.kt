@@ -273,6 +273,7 @@ fun ModelSelectorBottomSheet(
     isGroqConfigured: Boolean,
     isClaudeConfigured: Boolean,
     isOpenAiConfigured: Boolean,
+    isGeminiConfigured: Boolean = false,
     onRefreshGroqModels: () -> Unit,
     onSelectModel: (AiProvider, String) -> Unit,
     onDismiss: () -> Unit
@@ -354,7 +355,7 @@ fun ModelSelectorBottomSheet(
             }
 
             when {
-                activeTab == AiProvider.GEMINI -> FirebaseNoticeBanner()
+                activeTab == AiProvider.GEMINI && !isGeminiConfigured -> FirebaseNoticeBanner()
                 activeTab == AiProvider.GROQ && !isGroqConfigured -> {
                     Surface(
                         shape = MaterialTheme.shapes.medium,
@@ -374,7 +375,7 @@ fun ModelSelectorBottomSheet(
                         color = MaterialTheme.colorScheme.surfaceVariant
                     ) {
                         Text(
-                            text = "Add ANTHROPIC_API_KEY in AI Studio Secrets to enable live Claude 4 & 3.7 inference.",
+                            text = "Enter your Anthropic Claude API key in Settings -> All API Keys to enable live Claude 4 & 3.7 inference.",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                             modifier = Modifier.padding(12.dp)
@@ -387,7 +388,7 @@ fun ModelSelectorBottomSheet(
                         color = MaterialTheme.colorScheme.surfaceVariant
                     ) {
                         Text(
-                            text = "Add OPENAI_API_KEY in AI Studio Secrets to enable live Codex, o3, o4-mini & GPT-4.1 inference.",
+                            text = "Enter your OpenAI Codex API key in Settings -> All API Keys to enable live Codex, o3, o4-mini & GPT-4.1 inference.",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                             modifier = Modifier.padding(12.dp)
