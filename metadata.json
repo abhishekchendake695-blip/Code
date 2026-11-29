@@ -1,0 +1,6 @@
+{
+  "name": "CodePocket",
+  "description": "Mobile AI coding workspace with Gemini and Groq models, voice-to-code chat, SSH & Docker environment management, Git milestone tracking, and cloud session sync.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

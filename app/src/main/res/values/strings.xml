@@ -1,0 +1,21 @@
+<resources>
+    <string name="app_name">CodePocket</string>
+    <string name="nav_chat">Chat</string>
+    <string name="nav_terminal">Terminal</string>
+    <string name="nav_environments">Servers</string>
+    <string name="nav_projects">Projects</string>
+    <string name="nav_activity">Pipeline</string>
+    <string name="cd_download_apk">Download CodePocket APK</string>
+    <string name="gemini_firebase_notice">Gemini models require Firebase AI Logic. Returning clearly labeled sample responses until Firebase is enabled.</string>
+    <string name="groq_key_missing_notice">Add GROQ_API_KEY in AI Studio Secrets to enable live Groq inference.</string>
+    <string name="voice_permission_rationale">Microphone permission is required for hands-free voice-to-code dictation.</string>
+    <string name="notification_permission_rationale">Notification permission lets CodePocket alert you when background builds finish.</string>
+    <string name="cd_voice_input">Start voice-to-text coding input</string>
+    <string name="cd_send_message">Send prompt to AI</string>
+    <string name="cd_select_model">Select AI provider and model</string>
+    <string name="cd_copy_code">Copy code snippet</string>
+    <string name="cd_new_session">Start new coding session</string>
+    <string name="cd_hero_workspace">CodePocket remote workspace illustration</string>
+    <string name="cd_empty_terminal">Empty coding terminal illustration</string>
+    <string name="widget_description">Quick status &amp; shortcuts for CodePocket AI Chat, Terminal &amp; Pipeline.</string>
+</resources>
